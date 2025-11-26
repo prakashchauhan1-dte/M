@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>StreakTracker — Masturbation Habit</title>
+
+<link rel="manifest" href="manifest.json" />
+<style>
+  :root{--g:#3fbf7f;--r:#e05a5a;--bg:#f6f7fb;--muted:#666;}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;margin:0;background:var(--bg);color:#111}
+  header{background:linear-gradient(90deg,var(--g),#2fa06a);padding:18px;color:#fff}
+  .wrap{max-width:900px;margin:18px auto;padding:16px}
+  .top{display:flex;gap:12px;align-items:center;justify-content:space-between}
+  .streaks{display:flex;gap:10px}
+  .card{background:#fff;padding:12px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.06);min-width:120px;text-align:center}
+  .calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:12px}
+  .day{background:#fff;padding:10px;border-radius:8px;min-height:64px;display:flex;flex-direction:column;justify-content:space-between}
+  .day .date{font-weight:600}
+  .btn{padding:8px 10px;border-radius:8px;border:0;cursor:pointer}
+  .green{background:var(--g);color:#fff}
+  .red{background:var(--r);color:#fff}
+  .muted{color:var(--muted);font-size:13px}
+  footer{margin-top:18px;text-align:center;color:var(--muted);font-size:13px}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  input[type="date"]{padding:8px;border-radius:8px;border:1px solid #ddd}
+  .note{width:100%;padding:8px;border-radius:8px;border:1px solid #ddd}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div style="display:flex;align-items:center;gap:12px">
+      <h2 style="margin:0">StreakTracker</h2>
+      <div class="muted">— Daily calendar to track control</div>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="top">
+    <div class="streaks">
+      <div class="card">
+        <div class="muted">Current streak</div>
+        <div id="currentStreak" style="font-size:20px">0 days</div>
+      </div>
+      <div class="card">
+        <div class="muted">Best streak</div>
+        <div id="bestStreak" style="font-size:20px">0 days</div>
+      </div>
+      <div class="card">
+        <div class="muted">Success %</div>
+        <div id="successPct" style="font-size:20px">0%</div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:8px;align-items:center">
+      <button id="exportBtn" class="btn">Export CSV</button>
+      <button id="lockBtn" class="btn">Set PIN</button>
+      <button id="clearBtn" class="btn">Delete All</button>
+    </div>
+  </div>
+
+  <div style="margin-top:12px">
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="date" id="selDate" />
+      <button id="markNo" class="btn green">Did NOT</button>
+      <button id="markYes" class="btn red">Did</button>
+      <button id="markSkip" class="btn">Skip</button>
+    </div>
+    <div style="margin-top:8px">
+      <textarea id="note" class="note" rows="2" placeholder="Optional note: trigger / context"></textarea>
+    </div>
+  </div>
+
+  <div id="calendarWrap" style="margin-top:16px">
+    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between">
+      <div class="muted" id="monthLabel"></div>
+      <div>
+        <button id="prevMonth" class="btn">Prev</button>
+        <button id="nextMonth" class="btn">Next</button>
+        <button id="todayBtn" class="btn">Today</button>
+      </div>
+    </div>
+    <div class="calendar" id="calendar"></div>
+  </div>
+
+  <footer>
+    Data stored locally on your device only. No cloud backup unless you enable it.
+  </footer>
+</main>
+
+<script>
+/* Simple localStorage calendar tracker */
+const STORAGE_KEY = 'streaktracker.v1';
+const PIN_KEY = 'streaktracker.pin';
+
+function loadData(){
+  try{
+    const raw = localStorage.getItem(STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  }catch(e){return {}}
+}
+function saveData(obj){ localStorage.setItem(STORAGE_KEY, JSON.stringify(obj)); }
+
+let data = loadData(); // { "2025-11-26": {status:1,note:""}, ... }
+let viewYear = new Date().getFullYear();
+let viewMonth = new Date().getMonth();
+
+const calendar = document.getElementById('calendar');
+const monthLabel = document.getElementById('monthLabel');
+const selDate = document.getElementById('selDate');
+const noteEl = document.getElementById('note');
+const currentStreakEl = document.getElementById('currentStreak');
+const bestStreakEl = document.getElementById('bestStreak');
+const successPctEl = document.getElementById('successPct');
+
+function formatDateYMD(d){
+  const y=d.getFullYear(); const m=('0'+(d.getMonth()+1)).slice(-2); const dd=('0'+d.getDate()).slice(-2);
+  return \`\${y}-\${m}-\${dd}\`;
+}
+
+function renderCalendar(y,m){
+  calendar.innerHTML='';
+  const first = new Date(y,m,1);
+  const last = new Date(y,m+1,0);
+  monthLabel.textContent = first.toLocaleString(undefined,{month:'long', year:'numeric'});
+  // add blanks for weekday start (Mon-Sun -> adjust)
+  const startWeekday = (first.getDay()+6)%7; // make Monday=0
+  for(let i=0;i<startWeekday;i++){ const blank = document.createElement('div'); blank.className='day'; blank.style.opacity=0.3; calendar.appendChild(blank);}
+  for(let d=1; d<=last.getDate(); d++){
+    const day = document.createElement('div'); day.className='day';
+    const cur = new Date(y,m,d);
+    const ymd = formatDateYMD(cur);
+    const header = document.createElement('div'); header.className='date'; header.textContent = d;
+    const info = document.createElement('div'); info.style.display='flex'; info.style.gap='6px';
+    const status = (data[ymd] && data[ymd].status) ? data[ymd].status : 0;
+    if(status===1){ // abstained
+      day.style.border = '2px solid #d2f4df';
+      day.style.background = '#f0fff5';
+      info.innerHTML = '<div class="muted">No</div>';
+    } else if(status===2){
+      day.style.border = '2px solid #f7d7d7';
+      day.style.background = '#fff5f5';
+      info.innerHTML = '<div class="muted">Yes</div>';
+    } else if(status===3){
+      day.style.background = '#fffaf0';
+      info.innerHTML = '<div class="muted">Skip</div>';
+    } else {
+      info.innerHTML = '<div class="muted">—</div>';
+    }
+    day.appendChild(header);
+    day.appendChild(info);
+    day.onclick = ()=>{ selDate.value = ymd; noteEl.value = (data[ymd] && data[ymd].note) ? data[ymd].note : ''; };
+    calendar.appendChild(day);
+  }
+  updateStats();
+}
+
+function updateStats(){
+  // compute current streak: count backward from today until non-abstained (status===1)
+  const keys = Object.keys(data).sort();
+  const today = formatDateYMD(new Date());
+  // best streak and success pct
+  let best=0, curStreak=0, temp=0, total=0, success=0;
+  // compute across recorded range
+  for(const d in data){
+    const s = data[d].status;
+    if(s===1){ success++; temp++; } else { temp=0; }
+    if(temp>best) best=temp;
+    total++;
+  }
+  // current streak: from today backwards
+  let cur = new Date();
+  while(true){
+    const ymd = formatDateYMD(cur);
+    if(data[ymd] && data[ymd].status===1){ curStreak++; }
+    else break;
+    cur.setDate(cur.getDate()-1);
+  }
+  currentStreakEl.textContent = curStreak + ' days';
+  bestStreakEl.textContent = best + ' days';
+  successPctEl.textContent = total ? Math.round((success/total)*100) + '%' : '0%';
+}
+
+document.getElementById('markNo').onclick = ()=>{
+  const d = selDate.value || formatDateYMD(new Date());
+  data[d] = {status:1, note: noteEl.value || ''}; saveData(data); renderCalendar(viewYear,viewMonth);
+};
+document.getElementById('markYes').onclick = ()=>{
+  const d = selDate.value || formatDateYMD(new Date());
+  data[d] = {status:2, note: noteEl.value || ''}; saveData(data); renderCalendar(viewYear,viewMonth);
+};
+document.getElementById('markSkip').onclick = ()=>{
+  const d = selDate.value || formatDateYMD(new Date());
+  data[d] = {status:3, note: noteEl.value || ''}; saveData(data); renderCalendar(viewYear,viewMonth);
+};
+document.getElementById('prevMonth').onclick = ()=>{ viewMonth--; if(viewMonth<0){viewMonth=11;viewYear--;} renderCalendar(viewYear,viewMonth); };
+document.getElementById('nextMonth').onclick = ()=>{ viewMonth++; if(viewMonth>11){viewMonth=0;viewYear++;} renderCalendar(viewYear,viewMonth); };
+document.getElementById('todayBtn').onclick = ()=>{ const t=new Date(); viewYear=t.getFullYear(); viewMonth=t.getMonth(); selDate.value = formatDateYMD(t); renderCalendar(viewYear,viewMonth); };
+document.getElementById('exportBtn').onclick = ()=>{ exportCSV(); };
+document.getElementById('clearBtn').onclick = ()=>{ if(confirm('Delete ALL local entries? This cannot be undone.')){ data={}; saveData(data); renderCalendar(viewYear,viewMonth); } };
+
+document.getElementById('lockBtn').onclick = ()=>{ setPinPrompt(); };
+
+function exportCSV(){
+  let rows = [['date','status','note']]; // status:0 unset,1 no,2 yes,3 skip
+  for(const d of Object.keys(data).sort()){
+    rows.push([d, data[d].status, (data[d].note||'').replace(/\\n/g,' ')]);
+  }
+  const csv = rows.map(r=>r.map(c=>'"'+String(c).replace(/"/g,'""')+'"').join(',')).join('\\n');
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href=url; a.download = 'streaktracker_export.csv'; a.click(); URL.revokeObjectURL(url);
+}
+
+// PIN lock (very basic)
+function setPinPrompt(){
+  const pin = prompt('Set a 4-digit PIN (leave blank to remove PIN):');
+  if(pin===null) return;
+  if(pin===''){ localStorage.removeItem(PIN_KEY); alert('PIN removed'); return; }
+  if(!/^[0-9]{4}$/.test(pin)){ alert('PIN must be 4 digits'); return; }
+  localStorage.setItem(PIN_KEY, btoa(pin)); alert('PIN saved');
+}
+
+// init
+(function init(){
+  const t=new Date();
+  selDate.value = formatDateYMD(t);
+  renderCalendar(viewYear,viewMonth);
+})();
+</script>
+
+</body>
+</html>
